@@ -81,6 +81,18 @@ items, reduction factor, attack-alert recall, incident recall (incident = attack
 benign alerts escalated, attacks hidden in dismissed groups. Because about 25 % of CICIDS2017 test
 flows are attacks, the analysis is repeated on streams resampled to 5 % attack alerts.
 
+Seeds 0, 1 and 2 are run. A seed changes the detector's fit subsample (hence the alert set itself),
+the clustering initialisation, the analyst's draws and the 5 % resamples; figures show the mean
+over seeds with the min-max range.
+
+Memory guard: on dense alert streams sklearn's DBSCAN can need more than 8 GB to store its
+eps-neighbourhoods. If they would exceed 150 million entries, the DBSCAN triage fit subsample is
+shrunk (a prefix of the same seeded draw) and the run log says so. Below that limit the fit is
+unchanged. The guard was added after seed 0 and NAT seed 1 had run; it was triggered in the later
+runs only for DBSCAN triage (G3) on the full Wednesday and Friday streams. Those G3 full-stream
+values are therefore not strictly comparable across seeds; the 5 % streams, K-Means, the SIEM rules
+and the random control are unaffected.
+
 ## Status
 
 | Experiment | Status |
@@ -92,7 +104,7 @@ flows are attacks, the analysis is repeated on streams resampled to 5 % attack a
 | E7 silhouette-based selection vs detection, within equivalent groups | Not yet |
 | E3 controlled feature injection | Not yet |
 | E1 Setting B (exploratory clustering of mixed traffic) | Not yet |
-| E8 SIEM alert triage (grouping alerts for SOC analysts), NAT and DED, seed 0 | Run |
+| E8 SIEM alert triage (grouping alerts for SOC analysts), NAT and DED, seeds 0-2 | Run |
 
 Results are preliminary until the seed and sensitivity runs are complete. No result is reported
 in this README by hand: all numbers come from files under `results/`, each written together with
@@ -124,8 +136,8 @@ python -m scripts.run_e1 --pilot 0.1  # timing pilot
 python -m scripts.run_e1              # full E1 (NAT + DED)
 python -m scripts.run_e1 --conditions NAT --models dbscan nn \
        --pca-arms 26 none --tag pca_sensitivity          # PCA sensitivity
-python -m scripts.run_e8              # E8 alert triage -> results/e8/
-python -m scripts.figures_e8          # E8 figures + table views -> results/figures/
+python -m scripts.run_e8 --seed 0     # E8 alert triage -> results/e8/ (repeat for seeds 1, 2)
+python -m scripts.figures_e8          # E8 figures over all complete seeds -> results/figures/
 ```
 
 `python main.py` runs data download, E0 and E1 in sequence (`--pilot` for the 10 % version).

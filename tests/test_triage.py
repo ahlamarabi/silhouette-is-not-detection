@@ -145,3 +145,14 @@ def test_prevalence_subsample_hits_target_and_keeps_all_benign():
     assert (~kept_y).sum() == 950 and kept_y.sum() == 50
     low = E.prevalence_subsample(idx[:960], y[:960], 0.05, seed=0)   # already below target
     assert len(low) == 960
+
+
+def test_dbscan_memory_guard_keeps_unguarded_fit_and_shrinks_dense_fit():
+    rng = np.random.default_rng(0)
+    U = rng.normal(size=(12_000, 3))
+    big = T.dbscan_fit_rows(U, eps=0.01, max_unique=11_000, seed=3)
+    ref = np.sort(np.random.default_rng(3).choice(len(U), size=11_000, replace=False))
+    assert np.array_equal(big, ref)                      # unchanged when under the budget
+    small = T.dbscan_fit_rows(U, eps=10.0, max_unique=11_000, seed=3, max_entries=5_000_000)
+    assert len(small) < 11_000 and np.isin(small, ref).all()
+    assert T.neighbour_entries(U[small], 10.0) <= 5_000_000

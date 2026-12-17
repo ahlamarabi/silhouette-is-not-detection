@@ -47,6 +47,43 @@ def dbscan_eps(Z: np.ndarray, min_samples: int, sample: int, seed: int) -> float
     return knee_eps(k_distance(Z[idx], min_samples))[0]
 
 
+# Memory guard: sklearn's DBSCAN materialises every eps-neighbourhood at once. With a wide
+# knee eps on a dense alert stream this can exceed 8 GB of RAM. Above this many neighbour
+# entries (about 1.2 GB as int64), the fit subsample is shrunk; runs below it are unchanged.
+MAX_NEIGHBOUR_ENTRIES = 150_000_000
+
+
+def neighbour_entries(X: np.ndarray, eps: float, chunk: int = 2000) -> int:
+    """Total size of all eps-neighbourhoods of X (counted in chunks, bounded memory)."""
+    nn = NearestNeighbors(radius=eps).fit(X)
+    total = 0
+    for i in range(0, len(X), chunk):
+        total += sum(len(n) for n in nn.radius_neighbors(X[i:i + chunk], return_distance=False))
+    return total
+
+
+def dbscan_fit_rows(U: np.ndarray, eps: float, max_unique: int, seed: int,
+                    max_entries: int = MAX_NEIGHBOUR_ENTRIES) -> np.ndarray:
+    """Indices of U that DBSCAN is fitted on: all, or a seeded subsample of `max_unique`,
+    shrunk further (nested, same seed) while the neighbourhoods would exceed `max_entries`."""
+    # Same draw as before the guard existed, so unguarded runs are bit-identical; a shrunk
+    # fit set is a prefix of that (shuffled) draw.
+    if len(U) > max_unique:
+        order = np.random.default_rng(seed).choice(len(U), size=max_unique, replace=False)
+    else:
+        order = np.random.default_rng(seed).permutation(len(U))
+    n = min(len(U), max_unique)
+    while True:
+        fit = np.sort(order[:n]) if n < len(U) else np.arange(len(U))
+        entries = neighbour_entries(U[fit], eps) if n > 10_000 else 0
+        if entries <= max_entries:
+            return fit
+        n_new = max(1_000, int(n * np.sqrt(max_entries / entries) * 0.9))
+        print(f"    [memory guard] DBSCAN fit {n:,} -> {n_new:,} unique vectors "
+              f"({entries:,} neighbour entries at eps={eps:.3g})", flush=True)
+        n = n_new
+
+
 def group_dbscan(Z: np.ndarray, eps: float, min_samples: int, max_unique: int,
                  seed: int) -> np.ndarray:
     """DBSCAN on weighted unique vectors; rows not within eps of a core point are noise.
@@ -56,9 +93,7 @@ def group_dbscan(Z: np.ndarray, eps: float, min_samples: int, max_unique: int,
     within eps. Each noise ROW becomes its own group (it must be reviewed individually).
     """
     U, inv, w = unique_weighted(Z)
-    fit = np.arange(len(U))
-    if len(U) > max_unique:
-        fit = np.sort(np.random.default_rng(seed).choice(len(U), size=max_unique, replace=False))
+    fit = dbscan_fit_rows(U, eps, max_unique, seed)
     db = DBSCAN(eps=eps, min_samples=min_samples, n_jobs=1).fit(U[fit], sample_weight=w[fit])
     lab_u = np.full(len(U), NOISE, dtype=np.int64)
     lab_u[fit] = db.labels_
